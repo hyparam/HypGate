@@ -530,14 +530,22 @@ pub trait HypAwareTransport<R> {
         requires host@ == b"api.hypaware.ai"@, port == 443, request_head_ok(head@, host@, *request);
 }
 
+/// Executable host used to authorize the client and render the HTTP Host.
+fn hypaware_host() -> (host: &'static [u8])
+    ensures host@ == b"api.hypaware.ai"@,
+{
+    b"api.hypaware.ai"
+}
+
 /// Check the actual client's target independently of startup configuration.
 pub fn send_hypaware<R, T: HypAwareTransport<R>>(client: &T, host: &[u8], port: u16, request: &Request)
     -> (out: Option<R>)
     ensures out.is_some() ==> host@ == b"api.hypaware.ai"@ && port == 443,
 {
-    if !eq(host, b"api.hypaware.ai") || port != 443 { return None; }
-    let head = match request_head(host, request) { Some(h) => h, None => return None };
-    Some(client.post(host, port, head.as_slice(), request))
+    let endpoint = hypaware_host();
+    if !eq(host, endpoint) || port != 443 { return None; }
+    let head = match request_head(endpoint, request) { Some(h) => h, None => return None };
+    Some(client.post(endpoint, port, head.as_slice(), request))
 }
 
 /// The request head for a machine request, or nothing when a value cannot
