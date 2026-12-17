@@ -8,7 +8,7 @@ fn resolve(name: &str) -> Option<String> {
         "AWS_SESSION_TOKEN" => Some(SESSION_TOKEN.into()), _ => None }
 }
 fn config(port: u16, state_dir: &std::path::Path, prefix: &str) -> ShippingConfig {
-    ShippingConfig::from_root_json(&shipping_json(port, state_dir, json!({
+    ShippingConfig::from_root_json(&shipping_json(state_dir, json!({
         "server": format!("https://localhost:{port}/{prefix}/"), "s3_region": "us-east-1",
         "s3_access_key_env": "AWS_ACCESS_KEY_ID", "s3_session_token_env": "AWS_SESSION_TOKEN"
     })), resolve).unwrap().unwrap()
@@ -102,10 +102,10 @@ fn s3_configuration_rejects_incomplete_or_unsafe_settings() {
         json!({"s3_session_token_env": "MISSING"}), json!({"server": "https://localhost/bucket"}),
         json!({"server": "https://localhost/a/../"}), json!({"server": "https://localhost/a%20b/"})] {
         let mut fields = base.clone(); for (key, value) in extra.as_object().unwrap() { fields[key] = value.clone(); }
-        assert!(ShippingConfig::from_root_json(&shipping_json(443, &dir.0, fields), resolve).is_err(), "{extra}");
+        assert!(ShippingConfig::from_root_json(&shipping_json(&dir.0, fields), resolve).is_err(), "{extra}");
     }
     for bad in ["", "with space", "has\r\nnewline", &"x".repeat(16385)] {
-        let raw = shipping_json(443, &dir.0, json!({"s3_region":"us-east-1", "s3_access_key_env":"AWS_ACCESS_KEY_ID", "s3_session_token_env":"AWS_SESSION_TOKEN"}));
+        let raw = shipping_json(&dir.0, json!({"s3_region":"us-east-1", "s3_access_key_env":"AWS_ACCESS_KEY_ID", "s3_session_token_env":"AWS_SESSION_TOKEN"}));
         assert!(ShippingConfig::from_root_json(&raw, |name| if name == "AWS_SESSION_TOKEN" { Some(bad.into()) } else { resolve(name) }).is_err());
     }
     let duplicate = br#"{"shipping":{"server":"https://localhost/","token_env":"HYP_TOKEN","state_dir":"/tmp","s3_region":"us-east-1","s3_region":"eu-west-1"}}"#;

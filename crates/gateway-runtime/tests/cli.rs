@@ -98,7 +98,7 @@ fn executable_starts_the_shipper_from_the_root_policy_and_reports_it_in_metrics(
     let root = dir.0.join("config.json"); let log = dir.0.join("audit.log");
     let state = dir.0.join("state"); fs::create_dir(&state).unwrap();
     fs::write(&root, format!(r#"{{"identities":[],"destinations":[],"credentials":[],"grants":[],"limits":{{"requests":1,"chunk_bytes":4}},"logging":"strict",
-        "shipping":{{"server":"https://localhost:1/","token_env":"HYPGATE_TEST_HYP_TOKEN","state_dir":"{}","poll_ms":100}}}}"#, state.display())).unwrap();
+        "shipping":{{"server":"https://api.hypaware.ai/","token_env":"HYPGATE_TEST_HYP_TOKEN","state_dir":"{}","poll_ms":100}}}}"#, state.display())).unwrap();
     // Without the token the executable refuses to start.
     let refused = Command::new(env!("CARGO_BIN_EXE_hypgate")).args([root.as_os_str(), log.as_os_str()]).arg("127.0.0.1:0")
         .env_remove("HYPGATE_TEST_HYP_TOKEN").output().unwrap();
@@ -124,7 +124,7 @@ fn executable_starts_the_shipper_from_the_root_policy_and_reports_it_in_metrics(
     let mut socket = TcpStream::connect(&address).unwrap(); socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     socket.write_all(b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
     let mut response = String::new(); socket.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200 OK"), "an unreachable cloud never affects readiness: {response}");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "configured shipping does not affect readiness: {response}");
     drop(child);
     // The standalone subcommand needs the section.
     fs::write(&root, br#"{"identities":[],"destinations":[],"credentials":[],"grants":[],"limits":{"requests":1,"chunk_bytes":4},"logging":"strict"}"#).unwrap();
@@ -132,10 +132,10 @@ fn executable_starts_the_shipper_from_the_root_policy_and_reports_it_in_metrics(
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("no shipping section"));
     // With the section, the subcommand runs the drain loop to its end. The log
-    // holds only its header, so nothing is sent and the unreachable server is
+    // holds only its header, so nothing is sent and the server is
     // never contacted; the run must still finish cleanly and print its metrics.
     fs::write(&root, format!(r#"{{"identities":[],"destinations":[],"credentials":[],"grants":[],"limits":{{"requests":1,"chunk_bytes":4}},"logging":"strict",
-        "shipping":{{"server":"https://localhost:1/","token_env":"HYPGATE_TEST_HYP_TOKEN","state_dir":"{}","poll_ms":100}}}}"#, state.display())).unwrap();
+        "shipping":{{"server":"https://api.hypaware.ai/","token_env":"HYPGATE_TEST_HYP_TOKEN","state_dir":"{}","poll_ms":100}}}}"#, state.display())).unwrap();
     let shipped = Command::new(env!("CARGO_BIN_EXE_hypgate")).arg("ship").arg(&root).arg(&log)
         .env("HYPGATE_TEST_HYP_TOKEN", "hsa_0123456789abcdef_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq").output().unwrap();
     let stderr = String::from_utf8_lossy(&shipped.stderr);

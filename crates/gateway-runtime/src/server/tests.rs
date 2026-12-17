@@ -1053,7 +1053,7 @@ fn fake_cloud(hang: bool) -> (u16, RootCertStore, SharedCloud) {
 /// touches readiness or forwarding, and shutdown still completes.
 #[test]
 fn shipping_uploads_forwarded_exchanges_without_touching_readiness() {
-    use crate::shipping::{Shipper, ShippingConfig};
+    use crate::shipping::{config::ShippingServer, Shipper, ShippingConfig};
     const TOKEN: &str = "hsa_0123456789abcdef_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq";
     for hang in [false, true] {
         let (upstream, acceptor, roots) = tls();
@@ -1061,10 +1061,11 @@ fn shipping_uploads_forwarded_exchanges_without_touching_readiness() {
         let dir = TempDir::new(); let path = dir.0.join("audit.log"); let state = dir.0.join("state"); std::fs::create_dir(&state).unwrap();
         let log = DiskLog::create(&path, 4, Duration::from_secs(2)).unwrap();
         let (cloud_port, cloud_roots, cloud) = fake_cloud(hang);
-        let shipping = ShippingConfig::from_root_json(&serde_json::to_vec(&json!({"identities":[],"destinations":[],"credentials":[],"grants":[],
+        let mut shipping = ShippingConfig::from_root_json(&serde_json::to_vec(&json!({"identities":[],"destinations":[],"credentials":[],"grants":[],
             "limits":{"requests":1,"chunk_bytes":4},"logging":"strict",
-            "shipping":{"server": format!("https://localhost:{cloud_port}/"), "token_env": "T", "state_dir": state.to_str().unwrap(), "poll_ms": 100}})).unwrap(),
+            "shipping":{"server": "https://api.hypaware.ai/", "token_env": "T", "state_dir": state.to_str().unwrap(), "poll_ms": 100}})).unwrap(),
             |_| Some(TOKEN.to_owned())).unwrap().unwrap();
+        shipping.server = ShippingServer::loopback(cloud_port);
         let shipper = Shipper::spawn_with_roots(shipping, path.clone(), Some(cloud_roots)).unwrap();
         let app = Gateway::with_shipping_metrics(config, HttpsTransport::with_roots(roots, Duration::from_secs(5)).unwrap(), log, Some(shipper.metrics()));
         let gateway = spawn_gateway(&app, 4, Duration::from_secs(8));
