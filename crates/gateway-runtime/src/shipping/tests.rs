@@ -188,7 +188,7 @@ fn cloud_client_classifies_handshake_and_record_trickles_as_timeouts() {
         });
         let client = client::Client::with_roots(roots, &config.server, Duration::from_millis(300)).unwrap();
         let started = std::time::Instant::now();
-        let result = client.request(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n", b"");
+        let result = client.hypaware(&Request { path: ShipPath::Bootstrap, bearer: None, body: Vec::new(), batch_id: None });
         assert_eq!(result.unwrap_err(), client::ClientError::Timeout);
         assert!(started.elapsed() < Duration::from_millis(900));
         peer.join().unwrap();

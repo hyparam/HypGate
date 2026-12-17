@@ -523,6 +523,23 @@ fn target_ok_exec(target: &[u8]) -> (out: bool)
     true
 }
 
+/// The trusted HTTPS adapter must use this host for both lookup and TLS.
+/// The driver must prove the origin and HTTP Host agree before handing over bytes.
+pub trait HypAwareTransport<R> {
+    fn post(&self, host: &[u8], port: u16, head: &[u8], request: &Request) -> R
+        requires host@ == b"api.hypaware.ai"@, port == 443, request_head_ok(head@, host@, *request);
+}
+
+/// Check the actual client's target independently of startup configuration.
+pub fn send_hypaware<R, T: HypAwareTransport<R>>(client: &T, host: &[u8], port: u16, request: &Request)
+    -> (out: Option<R>)
+    ensures out.is_some() ==> host@ == b"api.hypaware.ai"@ && port == 443,
+{
+    if !eq(host, b"api.hypaware.ai") || port != 443 { return None; }
+    let head = match request_head(host, request) { Some(h) => h, None => return None };
+    Some(client.post(host, port, head.as_slice(), request))
+}
+
 /// The request head for a machine request, or nothing when a value cannot
 /// be written on the wire (the configured authority is checked at startup
 /// and the token by the issuing rule, so a refusal here means a value that

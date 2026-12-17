@@ -336,8 +336,7 @@ impl Effects for Engine {
     fn send(&mut self, request: Request) -> MachineReply {
         let failed = MachineReply { status: 0, retry_after: None, revocation: false, credential: None };
         let Some(client) = self.client.as_ref() else { return failed; };
-        let Some(head) = gateway_core::shipping_wire::request_head(self.config.server.authority().as_bytes(), &request) else { return failed; };
-        let Ok(reply) = client.request(&head, &request.body) else { return failed; };
+        let Ok(reply) = client.hypaware(&request) else { return failed; };
         let revocation = gateway_core::shipping_wire::revocation(&reply.body);
         self.issued = if request.path != ShipPath::Ingest && reply.status == 200 { parse_credential(&reply.body) } else { None };
         let credential = self.issued.as_ref().map(|i| Credential { jwt: i.jwt.as_bytes().to_vec(), expires_at: i.expires_at });
