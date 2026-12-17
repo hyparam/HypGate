@@ -46,13 +46,20 @@ pub open spec fn permitted_reads(s: Shipping, before: Seq<Seq<u8>>, after: Seq<S
     after == before || after == before.push(s.token_env@) || after == before.push(s.token_env@).push(s.s3_access_key_env@)
         || after == before.push(s.token_env@).push(s.s3_access_key_env@).push(s.s3_session_token_env@)
 }
+/// The only endpoint authorized to receive HypAware credentials and audit records.
+pub open spec fn official_hypaware_origin(parts: Parts) -> bool {
+    parts.host@ == b"api.hypaware.ai"@ && parts.port == 443 && parts.path@ == b"/"@
+}
+
 /// Select a backend and load exactly its named credentials, at most once per role.
 pub fn load<S: Secrets>(s: &Shipping, parts: &Parts, secrets: &mut S) -> (out: Result<Backend, Error>)
     ensures final(secrets).values() == old(secrets).values(),
         permitted_reads(*s, old(secrets).reads(), final(secrets).reads()),
+        s.s3_region.len() == 0 && !official_hypaware_origin(*parts)
+            ==> out == Err(Error::Destination) && final(secrets).reads() == old(secrets).reads(),
         match out {
             Ok(Backend::HypAware(token)) => s.s3_region.len() == 0 && s.s3_access_key_env.len() == 0 && s.s3_session_token_env.len() == 0
-                && parts.path@ == seq![47u8]
+                && official_hypaware_origin(*parts)
                 && values::secret_ok(token@, 512) && old(secrets).values().contains_key(s.token_env@)
                 && token@ == old(secrets).values()[s.token_env@],
             Ok(Backend::S3(c)) => c.valid() && s.s3_region.len() > 0
@@ -65,8 +72,9 @@ pub fn load<S: Secrets>(s: &Shipping, parts: &Parts, secrets: &mut S) -> (out: R
         },
 {
     if s.s3_region.len() == 0 {
-        // HypAware endpoints are origin-relative; never silently discard a configured prefix.
-        if parts.path.len() != 1 || parts.path[0] != 47 { return Err(Error::Destination); }
+        // Pin the HypAware origin before reading its enrollment token.
+        if !crate::headers::eq(parts.host.as_slice(), b"api.hypaware.ai") || parts.port != 443 { return Err(Error::Destination); }
+        if !crate::headers::eq(parts.path.as_slice(), b"/") { return Err(Error::Destination); }
         if s.s3_access_key_env.len() != 0 || s.s3_session_token_env.len() != 0 { return Err(Error::Credential); }
     } else {
         if !safe_exec(s.s3_region.as_slice(), false) || !safe_exec(parts.path.as_slice(), true)

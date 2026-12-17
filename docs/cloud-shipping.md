@@ -66,8 +66,9 @@ Add to the root policy (all fields but the first three optional):
 ```
 
 - `server` is validated by the same strict `https://` rules as provider
-  destinations. For HypAware, it must be an origin URL with no path or just `/`;
-  non-root paths are rejected at startup because API endpoints are origin-relative.
+  destinations. HypAware requires `https://api.hypaware.ai` on port 443 with
+  no path or just `/`. The gateway checks this before reading the enrollment
+  token. S3 uses its separately configured destination.
   It is the only network destination the shipper ever uses.
 - `token_env` names the environment variable holding the operator token, like
   a provider credential: 1 to 512 visible ASCII bytes, never in JSON or argv.

@@ -27,7 +27,7 @@ pub enum ClientError { Resolve, Connect, Tls, Http, Timeout }
 #[derive(Debug)]
 pub struct Reply { pub status: u16, pub retry_after: Option<u64>, pub body: Vec<u8> }
 
-pub struct Client { config: Arc<ClientConfig>, server: ShippingServer, host: String, deadline: Duration, lookup: Lookup }
+pub struct Client { config: Arc<ClientConfig>, server: ShippingServer, deadline: Duration, lookup: Lookup }
 
 /// The error to report for a failed operation: the deadline if it passed, else `fault`.
 fn failure(tls: &Tls, fault: ClientError) -> ClientError { if tls.expired() { ClientError::Timeout } else { fault } }
@@ -50,7 +50,28 @@ fn open_socket(permit: &Egress<'_, ShippingServer>, resolved: &Resolved, deadlin
     Err(failure)
 }
 
+// Keep the raw transport private so callers must go through the verified gate.
+struct HypAwarePost<'a>(&'a Client);
+impl gateway_core::shipping_wire::HypAwareTransport<Result<Reply, ClientError>> for HypAwarePost<'_> {
+    fn post(&self, host: &[u8], port: u16, head: &[u8], request: &gateway_core::shipper::Request) -> Result<Reply, ClientError> {
+        if (host, port) != self.0.hypaware_target() { return Err(ClientError::Http); }
+        self.0.request(head, &request.body)
+    }
+}
+
 impl Client {
+    fn hypaware_target(&self) -> (&[u8], u16) {
+        // Local TLS fixtures stand in for the official origin only in unit tests.
+        #[cfg(test)]
+        if self.server.host() == "localhost" { return (b"api.hypaware.ai", 443); }
+        (self.server.host().as_bytes(), self.server.port())
+    }
+
+    pub(super) fn hypaware(&self, request: &gateway_core::shipper::Request) -> Result<Reply, ClientError> {
+        let (host, port) = self.hypaware_target();
+        gateway_core::shipping_wire::send_hypaware(&HypAwarePost(self), host, port, request).ok_or(ClientError::Http)?
+    }
+
     pub fn new(server: &ShippingServer, deadline: Duration) -> io::Result<Self> {
         Self::with_roots(RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()), server, deadline)
     }
@@ -58,11 +79,11 @@ impl Client {
         if deadline.is_zero() || deadline > Duration::from_secs(3600) { return Err(io::ErrorKind::InvalidInput.into()); }
         let server = server.clone();
         let host = server.host().to_owned();
-        ServerName::try_from(host.clone()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        ServerName::try_from(host).map_err(|_| io::ErrorKind::InvalidInput)?;
         let mut config = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
         config.enable_early_data = false;
         config.cert_decompressors.clear();
-        Ok(Self { config: Arc::new(config), server, host, deadline, lookup: Lookup::new()? })
+        Ok(Self { config: Arc::new(config), server, deadline, lookup: Lookup::new()? })
     }
     /// The server's addresses, within the deadline. A lookup thread still busy
     /// from an earlier request is a `Resolve` error, not a wait.
@@ -90,12 +111,12 @@ impl Client {
     /// reply through the verified exchange driver. Uses the deadline on name
     /// resolution and each socket operation; OS scheduling and TLS computation
     /// are outside any hard wall-clock guarantee.
-    pub fn request(&self, head: &[u8], body: &[u8]) -> Result<Reply, ClientError> {
+    fn request(&self, head: &[u8], body: &[u8]) -> Result<Reply, ClientError> {
         let deadline = Deadline::start(self.deadline).map_err(|_| ClientError::Timeout)?;
         let permit = Egress::cloud(&self.server);
         let resolved = self.resolve(&deadline)?;
         let tcp = open_socket(&permit, &resolved, &deadline)?;
-        let server = ServerName::try_from(self.host.clone()).map_err(|_| ClientError::Tls)?;
+        let server = ServerName::try_from(self.server.host().to_owned()).map_err(|_| ClientError::Tls)?;
         let connection = ClientConnection::new(self.config.clone(), server).map_err(|_| ClientError::Tls)?;
         let mut tls: Tls = Tls::new(connection, tcp, deadline);
         let shaken = tls.handshake();

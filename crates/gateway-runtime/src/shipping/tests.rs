@@ -150,15 +150,21 @@ fn fake_server(token: &str) -> (u16, RootCertStore, Shared, FakeServer) {
 
 pub(crate) const TOKEN: &str = "hsa_0123456789abcdef_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq";
 
-fn shipping_json(port: u16, state_dir: &std::path::Path, extra: Value) -> Vec<u8> {
-    let mut section = json!({"server": format!("https://localhost:{port}/"), "token_env": "HYP_TOKEN",
+fn shipping_json(state_dir: &std::path::Path, extra: Value) -> Vec<u8> {
+    let mut section = json!({"server": "https://api.hypaware.ai/", "token_env": "HYP_TOKEN",
         "state_dir": state_dir.to_str().unwrap(), "poll_ms": 100});
     if let Value::Object(extra) = extra { for (k, v) in extra { section[k] = v; } }
     serde_json::to_vec(&json!({"identities":[],"destinations":[],"credentials":[],"grants":[],
         "limits":{"requests":1,"chunk_bytes":4},"logging":"strict","shipping": section})).unwrap()
 }
 fn shipping_config(port: u16, state_dir: &std::path::Path, extra: Value) -> ShippingConfig {
-    ShippingConfig::from_root_json(&shipping_json(port, state_dir, extra), |name| (name == "HYP_TOKEN").then(|| TOKEN.to_owned())).unwrap().unwrap()
+    local_shipping_config(port, state_dir, extra, TOKEN)
+}
+
+fn local_shipping_config(port: u16, state_dir: &std::path::Path, extra: Value, token: &str) -> ShippingConfig {
+    let mut config = ShippingConfig::from_root_json(&shipping_json(state_dir, extra), |name| (name == "HYP_TOKEN").then(|| token.to_owned())).unwrap().unwrap();
+    config.server = super::config::ShippingServer::loopback(port);
+    config
 }
 
 #[test]
@@ -182,7 +188,7 @@ fn cloud_client_classifies_handshake_and_record_trickles_as_timeouts() {
         });
         let client = client::Client::with_roots(roots, &config.server, Duration::from_millis(300)).unwrap();
         let started = std::time::Instant::now();
-        let result = client.request(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n", b"");
+        let result = client.hypaware(&Request { path: ShipPath::Bootstrap, bearer: None, body: Vec::new(), batch_id: None });
         assert_eq!(result.unwrap_err(), client::ClientError::Timeout);
         assert!(started.elapsed() < Duration::from_millis(900));
         peer.join().unwrap();
@@ -415,10 +421,10 @@ fn shipping_section_is_optional_and_validated() {
     let resolver = |name: &str| (name == "HYP_TOKEN").then(|| TOKEN.to_owned());
     let without = br#"{"identities":[],"destinations":[],"credentials":[],"grants":[],"limits":{"requests":1,"chunk_bytes":4},"logging":"strict"}"#;
     assert!(ShippingConfig::from_root_json(without, resolver).unwrap().is_none());
-    assert!(crate::config::GatewayConfig::from_json(&shipping_json(443, &dir.0, json!({})), |_| None).is_ok(),
+    assert!(crate::config::GatewayConfig::from_json(&shipping_json(&dir.0, json!({})), |_| None).is_ok(),
         "the gateway configuration ignores the section");
-    let config = ShippingConfig::from_root_json(&shipping_json(443, &dir.0, json!({})), resolver).unwrap().unwrap();
-    assert_eq!(config.server.url(), "https://localhost:443/");
+    let config = ShippingConfig::from_root_json(&shipping_json(&dir.0, json!({})), resolver).unwrap().unwrap();
+    assert_eq!(config.server.url(), "https://api.hypaware.ai/");
     assert_eq!((config.max_open_exchanges, config.max_exchange_bytes, config.poll_ms), (64, 1_048_576, 100));
     for (extra, error) in [
         (json!({"server": "http://localhost/"}), crate::config::ConfigError::Destination),
@@ -434,30 +440,30 @@ fn shipping_section_is_optional_and_validated() {
         (json!({"state_dir": ""}), crate::config::ConfigError::Limits),
         (json!({"unknown": 1}), crate::config::ConfigError::Syntax),
     ] {
-        assert_eq!(ShippingConfig::from_root_json(&shipping_json(443, &dir.0, extra.clone()), resolver).err(), Some(error), "{extra}");
+        assert_eq!(ShippingConfig::from_root_json(&shipping_json(&dir.0, extra.clone()), resolver).err(), Some(error), "{extra}");
     }
     for bad in ["", "with space", &"x".repeat(513), "tab\there"] {
         let bad = bad.to_owned();
-        assert_eq!(ShippingConfig::from_root_json(&shipping_json(443, &dir.0, json!({})), |_| Some(bad.clone())).err(), Some(crate::config::ConfigError::Credential));
+        assert_eq!(ShippingConfig::from_root_json(&shipping_json(&dir.0, json!({})), |_| Some(bad.clone())).err(), Some(crate::config::ConfigError::Credential));
     }
-    assert!(ShippingConfig::from_root_json(&shipping_json(443, &dir.0, json!({})), |_| Some("x".repeat(512))).is_ok());
+    assert!(ShippingConfig::from_root_json(&shipping_json(&dir.0, json!({})), |_| Some("x".repeat(512))).is_ok());
 }
 
 #[test]
 fn hypaware_requires_an_origin_url_before_reading_credentials() {
     let dir = TempDir::new();
-    for server in ["https://localhost", "https://localhost/"] {
+    for server in ["https://api.hypaware.ai", "https://api.hypaware.ai/"] {
         let config = ShippingConfig::from_root_json(
-            &shipping_json(443, &dir.0, json!({"server": server})), |_| Some(TOKEN.into()))
+            &shipping_json(&dir.0, json!({"server": server})), |_| Some(TOKEN.into()))
             .unwrap().unwrap();
-        assert_eq!(config.server.url(), "https://localhost/");
+        assert_eq!(config.server.url(), "https://api.hypaware.ai/");
     }
-    for path in ["/team", "/team/", "/v1/ingest/proxy", "/%2f", "/./"] {
+    for server in ["https://localhost/", "https://api.hypaware.ai:444/", "https://api.hypaware.ai.example/", "https://api.hypaware.ai/team"] {
         let mut reads = 0;
         let result = ShippingConfig::from_root_json(
-            &shipping_json(443, &dir.0, json!({"server": format!("https://localhost{path}")})),
+            &shipping_json(&dir.0, json!({"server": server})),
             |_| { reads += 1; Some(TOKEN.into()) });
-        assert_eq!(result.err(), Some(crate::config::ConfigError::Destination), "{path}");
+        assert_eq!(result.err(), Some(crate::config::ConfigError::Destination), "{server}");
         assert_eq!(reads, 0, "invalid destination must fail before loading secrets");
     }
 }
@@ -592,13 +598,13 @@ fn checkpoint_is_scoped_to_server_and_token_and_legacy_progress_is_replayed() {
     // Changing only the account token must replay, even at the same endpoint.
     let next_token = "another-account-token";
     { let mut fake = a.lock().unwrap(); fake.expected_token = next_token.into(); fake.seen_ids.clear(); fake.seen_parts.clear(); }
-    let changed = ShippingConfig::from_root_json(&shipping_json(port_a, &state_dir,
-        json!({"max_open_exchanges":64,"max_exchange_bytes":4096})), |_| Some(next_token.into())).unwrap().unwrap();
+    let changed = local_shipping_config(port_a, &state_dir,
+        json!({"max_open_exchanges":64,"max_exchange_bytes":4096}), next_token);
     assert_eq!(ship_to_end_with_roots(changed, path.clone(), Some(roots_a)).unwrap().batches_acknowledged(), 1);
     // Changing the endpoint also replays the complete log.
     let (port_b, roots_b, b, _b) = fake_server(next_token);
-    let changed = ShippingConfig::from_root_json(&shipping_json(port_b, &state_dir,
-        json!({"max_open_exchanges":64,"max_exchange_bytes":4096})), |_| Some(next_token.into())).unwrap().unwrap();
+    let changed = local_shipping_config(port_b, &state_dir,
+        json!({"max_open_exchanges":64,"max_exchange_bytes":4096}), next_token);
     assert_eq!(ship_to_end_with_roots(changed, path, Some(roots_b)).unwrap().batches_acknowledged(), 1);
     assert_eq!(b.lock().unwrap().batches.len(), 1);
     assert!(!std::fs::read_to_string(checkpoint_path(&state_dir, &session)).unwrap().contains(next_token));

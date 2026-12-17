@@ -26,6 +26,12 @@ impl<F: FnMut(&str) -> Option<String>> gateway_core::s3_config::Secrets for Reso
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShippingServer { url: String, authority: String, host: String, port: u16 }
 impl ShippingServer {
+    #[cfg(test)]
+    pub(crate) fn loopback(port: u16) -> Self {
+        let authority = format!("localhost:{port}");
+        Self { url: format!("https://{authority}/"), authority, host: "localhost".into(), port }
+    }
+
     /// The server as `https://authority/path`, the name the identity file records.
     pub fn url(&self) -> &str { &self.url }
     /// The authority exactly as configured, for the Host header.
